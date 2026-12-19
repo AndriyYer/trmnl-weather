@@ -1,0 +1,38 @@
+name: TRMNL Weather
+strategy: polling
+refresh_interval: 20
+framework_version: '3.4.7'
+polling_verb: get
+
+custom_fields:
+  - keyname: coordinates
+    name: Location
+    field_type: lat_lon
+    default: '43.65,-79.38'
+    help_text: 'Latitude,longitude. The default is downtown Toronto. Approximate coordinates are fine.'
+  - keyname: canada
+    name: Environment Canada alerts and air quality
+    field_type: boolean
+    default: true
+    help_text: 'Turn this off outside Canada. The forecast will still work.'
+  - keyname: aqhi_station
+    name: Air quality station
+    field_type: string
+    optional: true
+    default: 'FCWYG'
+    help_text: 'FCWYG is in Toronto. Enter your local AQHI station ID or clear this field for alerts only.'
+
+# Keep each URL on one line. LaraPaper assigns IDX_0, IDX_1, etc. in request order.
+# Open-Meteo expects latitude first. The alerts bounding box uses longitude first.
+polling_url: |-
+  {% assign point = coordinates | split: ',' %}
+  {% assign lat = point[0] | plus: 0.0 %}
+  {% assign lon = point[1] | plus: 0.0 %}
+  https://api.open-meteo.com/v1/forecast?latitude={{ lat }}&longitude={{ lon }}&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m,wind_gusts_10m,uv_index,is_day&hourly=temperature_2m,apparent_temperature,precipitation_probability,precipitation,rain,showers,snowfall,weather_code,wind_gusts_10m,uv_index,is_day&daily=weather_code,sunrise,sunset,temperature_2m_max,temperature_2m_min,uv_index_max&timezone=auto&temperature_unit=celsius&wind_speed_unit=kmh&forecast_days=3&forecast_hours=48
+  {% if canada == 'true' %}
+  {% assign station = aqhi_station | strip %}
+  {% if station != blank %}
+  https://api.weather.gc.ca/collections/aqhi-observations-realtime/items?f=json&location_id={{ station | url_encode }}&sortby=-observation_datetime&limit=1&properties=aqhi,observation_datetime
+  {% endif %}
+  https://api.weather.gc.ca/collections/weather-alerts/items?f=json&lang=en&bbox={{ lon | minus: 0.01 | round: 5 }},{{ lat | minus: 0.01 | round: 5 }},{{ lon | plus: 0.01 | round: 5 }},{{ lat | plus: 0.01 | round: 5 }}&skipGeometry=true&properties=alert_type,alert_name_en,status_en,expiration_datetime,event_end_datetime&limit=20
+  {% endif %}

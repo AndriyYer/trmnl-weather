@@ -1,0 +1,10 @@
+.DS_Store
+.env
+.env.*
+.trmnlp.yml
+.trmnlp.yaml
+.trmnlp/
+*.zip
+/build/
+/vendor/
+/node_modules/
