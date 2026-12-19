@@ -1,42 +1,55 @@
 # TRMNL Weather
 
-A full-screen weather recipe for [LaraPaper](https://github.com/usetrmnl/larapaper). It shows current conditions, a forecast in two-hour intervals and a headline that changes based on what's coming up.
+A full-screen weather recipe for self-hosted [LaraPaper](https://github.com/usetrmnl/larapaper) with Blade enabled. See how long it'll stay dry, when the rain should stop and when it'll drop below freezing.
 
-The forecast comes from [Open-Meteo](https://open-meteo.com/en/docs). In Canada, you can also get [weather alerts](https://api.weather.gc.ca/collections/weather-alerts) and air quality readings from Environment Canada. No API key needed.
+[Open-Meteo](https://open-meteo.com/en/docs) provides the forecast. [Environment Canada](https://api.weather.gc.ca/collections/weather-alerts) alerts and air quality are optional. No API key needed.
 
-![Mostly dry through 9 PM, with a 44% chance of flurries around midnight](screenshots/flurries.png)
+![Current conditions and a two-hour forecast. The headline highlights dry weather through 9 PM, with possible flurries later tonight.](screenshots/flurries.png)
 
-## How the display changes
+## How the display works
 
-- The headline shows when rain or snow is expected. In the example above, flurries are still hours away, so it tells you how long it'll stay dry instead.
-- [Weather warnings](screenshots/freezing-rain.png) go above the forecast, with an end time when available.
-- On [dry days with high UV](screenshots/heat.png), peak UV replaces the precipitation column. **Temp** and **Feels** stay side by side.
-- A [24-hour graph](screenshots/cold-front.png) shows temperature swings of 8°C or more, with a dashed line at freezing. Rain, snow and alerts take priority over the graph.
-- When there's room, the table includes tomorrow morning's forecast at 8 AM.
+- The headline can show how long it'll stay dry or the gap between showers: **Rain 2–4 PM**, then **More rain 9–11 PM**.
+- On dry days, **Peak UV** can replace precipitation chances once UV reaches 3. **Temp** and **Feels** stay side by side.
+- Weather warnings go above the headline, with an end time when available.
+- Low-risk air quality readings stay hidden unless there's an air quality alert.
+- The table can include tomorrow's 8 AM forecast.
 
-In a 3–5 PM row, both temperatures are for 3 PM. **Peak chance** is the higher of the two hourly precipitation chances.
+The 24-hour graph shows swings of 8°C or more, with a dashed line if temperatures cross freezing. Upcoming rain, snow and active alerts take priority.
+
+![The graph shows a drop from 6°C at 2 PM to −10°C at midnight, with temperatures below freezing by 6 PM.](screenshots/cold-front.png)
+
+<details>
+<summary>More screenshots: freezing rain + UV</summary>
+
+![Freezing rain warning above the 3–8 AM forecast.](screenshots/freezing-rain.png)
+
+![Hot day with peak UV in the forecast table and a high-risk air quality reading.](screenshots/heat.png)
+
+</details>
 
 ## Setup
 
 I run this on LaraPaper 0.52.1 with a Seeed TRMNL OG DIY kit (7.5", 800 × 480, black and white).
 
-You'll need a self-hosted LaraPaper instance with Blade enabled. This won't work in the hosted TRMNL Liquid editor. Blade runs PHP on your server, so only enable it if you trust everyone who can edit recipes.
+This won't work in the hosted TRMNL Liquid editor. Blade runs PHP on your server, so only enable it if you trust everyone who can edit recipes.
 
-1. [Download the ZIP](https://github.com/AndriyYer/trmnl-weather/archive/refs/heads/main.zip).
-2. In LaraPaper, go to **Plugins & Recipes → Add → Import Recipe Archive** and upload the ZIP.
-3. Open **TRMNL Weather → Configuration Fields**. Set **Location** to `latitude,longitude`. The default is downtown Toronto (`43.65,-79.38`). Approximate coordinates are fine.
-4. In Canada, replace `FCWYG` with your local [AQHI station ID](https://api.weather.gc.ca/collections/aqhi-stations/items?f=html&lang=en&limit=500). Leave the field blank for alerts only. Outside Canada, turn off **Environment Canada alerts and air quality**.
-5. Save, click **Fetch data now** and check the preview. Add the recipe to your playlist.
+1. [Download the ZIP](https://github.com/AndriyYer/trmnl-weather/archive/refs/heads/main.zip) and upload it under **Plugins & Recipes → Add → Import Recipe Archive**.
+2. Set your location and alert preferences under **TRMNL Weather → Configuration Fields**.
+3. Save, click **Fetch data now**, check the preview and add the recipe to your playlist.
 
-The 20-minute setting controls when LaraPaper refetches data, not how often the device wakes up.
+## Configuration
 
-## Editing the recipe
+- **Location** - LaraPaper sends the `latitude,longitude` you enter to Open-Meteo. Approximate coordinates are fine. The default is downtown Toronto (`43.65,-79.38`).
+- **Environment Canada alerts and air quality** - Turn this off outside Canada. For alerts, Environment Canada receives a small bounding box around your location.
+- **Air quality station** - Replace `FCWYG` with your local [AQHI station ID](https://api.weather.gc.ca/collections/aqhi-stations/items?f=html&lang=en&limit=500) or clear it for alerts only. Changing your location doesn't change the station.
 
-- [full.blade.php](src/full.blade.php) - forecast logic and layout
-- [shared.blade.php](src/shared.blade.php) - weather icons
-- [settings.yml](src/settings.yml) - polling URLs and configuration fields
+The display uses English, metric units and local time (12-hour clock). In a 3–5 PM row, both temperatures are for 3 PM. **Peak chance** is the higher of the two hourly precipitation chances.
 
-To update an existing installation, edit the recipe in LaraPaper. Importing the ZIP again creates a new copy.
+The 20-minute setting is for data refreshes, not device wake-ups.
+
+## Updating
+
+Replace the [Full](src/full.blade.php) and [Shared](src/shared.blade.php) templates in your existing recipe. Check [settings.yml](src/settings.yml) for changes to the polling URLs or configuration fields, then fetch and preview again. Reimporting the ZIP creates a new copy.
 
 ## License
 
