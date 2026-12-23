@@ -779,10 +779,67 @@
   $alertText = null;
   $alertWarn = false;
   $alertSub = null;
+  $alertSummary = null;
+  $alertAmounts = null;
   if ($alerts->isNotEmpty()) {
     $a = $alerts->first();
-    $alertText = strtoupper($a['alert_name_en'] ?? 'Weather alert');
     $alertWarn = ($a['alert_type'] ?? '') === 'warning';
+    // Generic titles identify a category, not the hazard. Only summarize the official
+    // bulletin, never the separate hourly forecast. Keep named warnings as they are.
+    $officialName = trim((string) ($a['alert_name_en'] ?? ''));
+    $officialName = $officialName !== '' ? $officialName : 'Weather ' . ($a['alert_type'] ?? 'alert');
+    $alertText = strtoupper($officialName);
+    $bulletin = $a['alert_text_en'] ?? null;
+    $genericName = preg_match(
+      '/^(?:special )?(?:weather |air quality )?(?:alert|statement|advisory|watch|warning)$/i',
+      $officialName
+    );
+    if ($genericName && is_string($bulletin) && trim($bulletin) !== '') {
+      $bulletin = trim(str_replace(["\r\n", "\r"], "\n", $bulletin));
+      $body = preg_replace('/^' . preg_quote($officialName, '/') . '[.:]?\s+/i', '', $bulletin);
+      $body = preg_replace('/^(?:What|Hazards?):\s*/i', '', $body);
+      $paragraphs = preg_split('/\n\h*\n|\n(?=(?:What|When|Where|Hazards?):)/i', $body, 2);
+      $opening = trim(preg_replace('/\s+/u', ' ', $paragraphs[0]));
+      $lead = preg_split('/(?<!\bSt\.)(?<!\bMt\.)(?<=[.!?])\s+(?=[A-Z])/u', $opening, 2)[0];
+      $lead = rtrim($lead, '.');
+      if ($lead !== '' && strcasecmp($lead, $officialName) !== 0) {
+        $alertText = ucfirst($officialName);
+        $days = '(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)';
+        $alertSummary = preg_replace_callback(
+          '/\b' . $days . ' (?:through|to) ' . $days . '\b/i',
+          fn($m) => substr($m[1], 0, 3) . '–' . substr($m[2], 0, 3),
+          $lead
+        );
+        $alertSummary = preg_replace('/^Rainy and windy conditions expected\b/i', 'Rain and wind expected', $alertSummary);
+        // Only show unambiguous ranges from "What". Don't mix in local maxima,
+        // conditional estimates or numbers from the travel advice.
+        if (
+          mb_strlen($alertSummary) <= 32 &&
+          preg_match('/^What:\h*\n(.*?)(?:\n\h*\n|\n\w[^\n]*:|\z)/ims', $bulletin, $section)
+        ) {
+          $ranges = [];
+          $range = '(\d{1,3})\h*(?:to|–|-)\h*(\d{1,3})\h*';
+          foreach ([
+            ['(?:Total )?rainfall(?: amounts)? of ', 'mm', '', ' mm rain'],
+            ['(?:Total )?snowfall(?: amounts)? of ', 'cm', '', ' cm snow'],
+            ['(?:Wind )?gusts of ', 'km/h', 'Gusts ', ' km/h'],
+          ] as [$prefix, $unit, $before, $after]) {
+            $pattern = '~^\h*' . $prefix . $range . $unit . '(?=\h*(?:\.$|$|, with (?:locally |occasional )))~im';
+            if (preg_match_all($pattern, $section[1], $matches, PREG_SET_ORDER) !== 1) {
+              continue;
+            }
+            $match = $matches[0];
+            if ((int) $match[1] < (int) $match[2]) {
+              $ranges[] = $before . $match[1] . '–' . $match[2] . $after;
+            }
+          }
+          $measurements = implode(' · ', $ranges);
+          if ($measurements !== '' && mb_strlen($measurements) <= 36) {
+            $alertAmounts = $measurements;
+          }
+        }
+      }
+    }
     $alertEnd = null;
     if (!empty($a['event_end_datetime'])) {
       $e = \Carbon\Carbon::parse($a['event_end_datetime'])->setTimezone($timezone);
@@ -1074,10 +1131,18 @@
             @php $afg = $alertWarn ? 'white' : 'black'; $abg = $alertWarn ? 'black' : 'white'; @endphp
             <div style="display:flex; flex:none; align-items:center; gap:8px; background:{{ $abg }}; {{ $alertWarn ? 'padding:6px 8px;' : 'border:2px solid black; padding:4px 6px;' }} margin-bottom:8px; min-width:0; overflow:hidden;">
               <svg width="24" height="22" viewBox="0 0 24 22" style="display:block; flex:none;"><path d="M12 1 L23 21 H1 Z" fill="{{ $afg }}"/><rect x="11" y="8" width="2" height="7" fill="{{ $abg }}"/><rect x="11" y="17" width="2" height="2" fill="{{ $abg }}"/></svg>
-              <div style="display:flex; flex-direction:column; min-width:0;">
-                <span class="label" style="color:{{ $afg }}; white-space:nowrap; display:block; overflow:hidden; text-overflow:ellipsis;">{{ $alertText }}</span>
-                @if($alertSub)
-                  <span class="label" style="color:{{ $afg }}; white-space:nowrap; display:block;">{{ $alertSub }}</span>
+              <div style="display:flex; flex:1; flex-direction:column; min-width:0;">
+                @if($alertSummary)
+                  <span class="label" style="color:{{ $afg }}; font-size:{{ mb_strlen($alertSummary) > 32 ? 16 : 18 }}px; line-height:20px; font-weight:700; white-space:normal; overflow-wrap:anywhere; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; max-height:40px; overflow:hidden;">{{ $alertSummary }}</span>
+                  @if($alertAmounts)
+                    <span class="label" style="color:{{ $afg }}; display:block; font-size:17px; line-height:21px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">{{ $alertAmounts }}</span>
+                  @endif
+                  <span class="label" style="color:{{ $afg }}; display:block; font-size:{{ mb_strlen($alertText.' · '.$alertSub) > 50 ? 12 : (mb_strlen($alertText.' · '.$alertSub) > 43 ? 14 : 15) }}px; line-height:19px; white-space:normal;">{{ $join($alertText, $alertSub) }}</span>
+                @else
+                  <span class="label" style="color:{{ $afg }}; white-space:nowrap; display:block; overflow:hidden; text-overflow:ellipsis;">{{ $alertText }}</span>
+                  @if($alertSub)
+                    <span class="label" style="color:{{ $afg }}; white-space:nowrap; display:block;">{{ $alertSub }}</span>
+                  @endif
                 @endif
               </div>
             </div>

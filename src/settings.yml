@@ -34,5 +34,5 @@ polling_url: |-
   {% if station != blank %}
   https://api.weather.gc.ca/collections/aqhi-observations-realtime/items?f=json&location_id={{ station | url_encode }}&sortby=-observation_datetime&limit=1&properties=aqhi,observation_datetime
   {% endif %}
-  https://api.weather.gc.ca/collections/weather-alerts/items?f=json&lang=en&bbox={{ lon | minus: 0.01 | round: 5 }},{{ lat | minus: 0.01 | round: 5 }},{{ lon | plus: 0.01 | round: 5 }},{{ lat | plus: 0.01 | round: 5 }}&skipGeometry=true&properties=alert_type,alert_name_en,status_en,expiration_datetime,event_end_datetime&limit=20
+  https://api.weather.gc.ca/collections/weather-alerts/items?f=json&lang=en&bbox={{ lon | minus: 0.01 | round: 5 }},{{ lat | minus: 0.01 | round: 5 }},{{ lon | plus: 0.01 | round: 5 }},{{ lat | plus: 0.01 | round: 5 }}&skipGeometry=true&properties=alert_type,alert_name_en,status_en,expiration_datetime,event_end_datetime,alert_text_en&limit=20
   {% endif %}

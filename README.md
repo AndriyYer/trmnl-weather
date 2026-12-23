@@ -10,7 +10,7 @@ A full-screen weather recipe for self-hosted [LaraPaper](https://github.com/uset
 
 - The headline can show how long it'll stay dry or the gap between showers: **Rain 2–4 PM**, then **More rain 9–11 PM**.
 - On dry days, **Peak UV** can replace precipitation chances once UV reaches 3. **Temp** and **Feels** stay side by side.
-- Weather warnings go above the headline, with an end time when available.
+- Weather warnings go above the headline. For a **Special weather statement**, the banner shows what to expect, including rainfall, snowfall or wind gust ranges when available.
 - Low-risk air quality readings stay hidden unless there's an air quality alert.
 - The table can include tomorrow's 8 AM forecast.
 
@@ -49,7 +49,9 @@ The 20-minute setting is for data refreshes, not device wake-ups.
 
 ## Updating
 
-Replace the [Full](src/full.blade.php) and [Shared](src/shared.blade.php) templates in your existing recipe. Check [settings.yml](src/settings.yml) for changes to the polling URLs or configuration fields, then fetch and preview again. Reimporting the ZIP creates a new copy.
+Replace the [Full](src/full.blade.php) and [Shared](src/shared.blade.php) templates in your existing recipe. Check [settings.yml](src/settings.yml) for changes to the polling URLs and configuration fields. Reimporting the ZIP creates a new copy.
+
+For alert summaries, make sure the `properties` list in the Environment Canada alerts URL includes `alert_text_en`. Click **Fetch data now** and check the preview.
 
 ## License
 
