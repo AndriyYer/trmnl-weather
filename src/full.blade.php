@@ -218,6 +218,7 @@
   }
 
   // Headline: group nearby wet hours, then choose the timing, amounts and second line.
+  $tomorrowNote = null;
   $headline = null;
   $detail = null;
   $headSnow = null;
@@ -458,11 +459,11 @@
     }
     $currentGust = Arr::get($current, 'wind_gusts_10m');
     $currentFeels = Arr::get($current, 'apparent_temperature');
-    if (is_numeric($currentGust) && (float) $currentGust >= $maxGust) {
+    if (!$staleText && is_numeric($currentGust) && (float) $currentGust >= $maxGust) {
       $maxGust = (float) $currentGust;
       $gustIndex = 'now';
     }
-    if (is_numeric($currentFeels)) {
+    if (!$staleText && is_numeric($currentFeels)) {
       if ($minFeels === null || (float) $currentFeels <= $minFeels) {
         $minFeels = (float) $currentFeels;
         $minFeelsIndex = 'now';
@@ -701,7 +702,18 @@
               ? $lead . ' ' . $span
               : 'Precip chance incomplete';
           $nm = $nameOf($summary) . ($summary['maxPop'] === null || $summary['maxPop'] < 60 ? ' possible' : '');
-          $detail = $firstFit([$nm . ' ' . $partOf($nextStart), $nm . ' ' . $dayTxt($nextStart)], $detailLimit);
+          // Only move a separate next-day outlook. Keep imminent event timing in the headline.
+          if ($nextStart->isSameDay($tomorrow)) {
+            $part = match (true) {
+              $nextStart->hour < 6 => 'early in the morning',
+              $nextStart->hour < 12 => 'in the morning',
+              $nextStart->hour < 18 => 'in the afternoon',
+              default => 'in the evening',
+            };
+            $tomorrowNote = $nm . ' ' . $part;
+          } else {
+            $detail = $firstFit([$nm . ' ' . $partOf($nextStart), $nm . ' ' . $dayTxt($nextStart)], $detailLimit);
+          }
         }
       }
     }
@@ -721,7 +733,7 @@
       $lowK = array_search($low, $chartVals);
       $highK = array_search($high, $chartVals);
       $showChart = $high - $low >= 8;
-      if ($dryLead && !$detail) {
+      if ($dryLead && !$detail && !$tomorrowNote) {
         // Require a sustained crossing, not a momentary wobble around zero.
         $previous = Arr::get($current, 'temperature_2m');
         for ($i = 0; $i < 14; $i++) {
@@ -750,15 +762,13 @@
   $sunAt = fn($i, $key) => ($v = $dayValue($key, $i)) ? $localTime($v) : null;
   $sr0 = $sunAt(0, 'sunrise');
   $ss0 = $sunAt(0, 'sunset');
-  $sr1 = $sunAt(1, 'sunrise') ?? $sr0?->copy()->addDay();
+  $sr1 = $sunAt(1, 'sunrise');
   $sunNext = null;
   if ($sr0 && $ss0) {
     if ($displayAt->lt($sr0)) {
       $sunNext = 'Sunrise ' . $sr0->format('g:i A');
     } elseif ($displayAt->lt($ss0)) {
       $sunNext = 'Sunset ' . $ss0->format('g:i A');
-    } elseif ($sr1) {
-      $sunNext = 'Sunrise ' . $sr1->format('g:i A');
     }
   }
 
@@ -861,7 +871,7 @@
   $showChart = $showChart && !$alertText;
   if ($showChart) {
     $x = fn($i) => 44 + (int) round((320 * $i) / 23);
-    $y = fn($v) => 8 + (int) round((50 * ($high - $v)) / ($high - $low));
+    $y = fn($v) => 6 + (int) round((40 * ($high - $v)) / ($high - $low));
     $zeroY = $low < 0 && $high > 0 ? $y(0) : null;
     $points = implode(' ', array_map(fn($i) => $x($i) . ',' . $y($chartVals[$i]), range(0, 23)));
     // Keep the start and end. Add the most pronounced interior turns only when labels fit.
@@ -897,7 +907,6 @@
 
   // Precip is hour-ending: k to k+2 uses k+1 and k+2.
   $rows = [];
-  $morning = null;
   $peakUV = false;
   $pointMode = true;
   if ($start !== null) {
@@ -934,26 +943,14 @@
         $detail .= ' · Chance N/A';
       }
     }
-    if (!$showChart && !$alertText && !$staleText && $complete && !$peakUV) {
-      $am = array_search($tomorrow->copy()->setTime(8, 0)->format('Y-m-d\TH:i'), $hours, true);
-      if (
-        $am !== false &&
-        $am >= $lastRow + 4 &&
-        is_numeric($hourlyTemp[$am] ?? null) &&
-        ($pointMode || isset($hours[$am + 2]))
-      ) {
-        $morning = $am;
-        $rows[] = $morning;
-      }
-    }
   }
   $gridCols = $pointMode ? '116px 96px 96px 100px' : '134px 72px 72px 130px';
 
   // Current conditions and daily summary (left column).
   $battPct = Arr::get($trmnl ?? [], 'device.percent_charged');
   $battLow = is_numeric($battPct) && $battPct > 0 && $battPct < 50;
-  $todayHi = $temperatureHtml($dayValue('temperature_2m_max', 0));
-  $todayLo = $temperatureHtml($dayValue('temperature_2m_min', 0));
+  $todayHi = $dayValue('temperature_2m_max', 0);
+  $todayLo = $dayValue('temperature_2m_min', 0);
   $uvDay = $displayAt->hour >= 17 ? 1 : 0;
   $uvMaxRaw = $dayValue('uv_index_max', $uvDay);
   $uvMaxD = is_numeric($uvMaxRaw) ? (int) round($uvMaxRaw) : null;
@@ -974,14 +971,9 @@
   }
   $asOf = $observationTime?->format('g:i A');
   $night = $displayAt->hour >= 12;
-  if ($night) {
-    $dayRow = $overnightLow !== null ? ['Tonight’s low', $degrees($overnightLow) . '&deg;'] : null;
-  } else {
-    $dayRow = ['Today · high / low', $todayHi . ' / ' . $todayLo];
-  }
+  $snowHint = null;
   $tomorrowHigh = $dayValue('temperature_2m_max', 1);
-  $nextRow = null;
-  if ($tomorrowHigh !== null) {
+  if (is_numeric($tomorrowHigh)) {
     $tomorrowDate = $displayAt->copy()->addDay()->format('Y-m-d');
     $daylightHours = [];
     $tomorrowTemps = [];
@@ -998,7 +990,6 @@
       $tomorrowHigh = max($tomorrowTemps);
     }
     $tomorrowCode = (int) ($dayValue('weather_code', 1) ?? -1);
-    $snowHint = '';
     if (count($daylightHours) >= 6) {
       $dayChance = $peakBetween($chanceAt, $daylightHours[0], end($daylightHours));
       $daySnow = array_sum(array_map($snowAt, $daylightHours));
@@ -1011,7 +1002,7 @@
       if (($dayChance === null || $dayChance >= 40) && $wettestIndex !== null) {
         $tomorrowCode = $codeAt($wettestIndex);
         if ($daySnow >= 1 && !($headSnow !== null && abs($daySnow - $headSnow) < 1)) {
-          $snowHint = $formatAmount($daySnow) . ' cm';
+          $snowHint = $formatAmount($daySnow) . ' cm snow';
         }
       } else {
         $counts = array_count_values(
@@ -1022,17 +1013,6 @@
         $tomorrowCode = (int) array_key_first($counts);
       }
     }
-    $nextRow = [
-      $nextDayLabel . '’s high',
-      '<span style="display:inline-block; vertical-align:-7px; margin-right:6px;">' .
-      $weatherIcon($iconFor($tomorrowCode, 1), 32) .
-      '</span>' .
-      $degrees($tomorrowHigh) .
-      '&deg;' .
-      ($snowHint !== ''
-        ? ' <span class="label" style="display:inline-block; margin-left:2px;">' . $snowHint . '</span>'
-        : ''),
-    ];
   }
   $gustNow = Arr::get($current, 'wind_gusts_10m');
   $windNow = Arr::get($current, 'wind_speed_10m');
@@ -1053,189 +1033,262 @@
       '</span>';
   }
   $aqAlert = $alerts->contains(fn($a) => str_contains(strtolower($a['alert_name_en'] ?? ''), 'air quality'));
-  $stats = array_values(
-    array_filter([
-      $dayRow,
-      $nextRow,
-      ['Wind', $windHtml],
-      ['Humidity', $humHtml],
-      $uvRow,
-      ($aqhi !== null && $aqhi >= 4) || $aqAlert ? ['Air Quality', $aqiHtml, $aqhi !== null && $aqhi >= 7] : null,
-    ]),
-  );
-@endphp
-<x-trmnl::view size="{{$size}}">
-  <x-trmnl::layout class="layout--col">
-    <div style="display:flex; flex-direction:row; flex:1; gap:26px; align-items:stretch; width:100%; min-height:0;">
+  // Current conditions and exposure stay together. Keep the next day's UV in the strip.
+  $observed = [['Wind', $windHtml], ['Humidity', $humHtml]];
+  if ($aqhi >= 4 || $aqAlert) {
+    $observed[] = ['Air quality', $aqiHtml, $aqhi >= 7];
+  }
+  $tomorrowUV = null;
+  if ($uvRow && $uvDay && $uvMaxD >= 3) {
+    $tomorrowUV = 'UV ' . $uvRow[1];
+  } elseif ($uvRow) {
+    $observed[] = $uvMaxD >= 3 ? ['UV max today', $uvRow[1], $uvRow[2]] : $uvRow;
+  }
+  $tight = $staleText || ($alertText && count($observed) > 2);
+  $stamp = $asOf ? 'As of ' . $asOf : '';
+  $alertTitle = $alertSummary ?: $alertText;
+  $alertMeta = $alertSummary ? $join($alertText, $alertSub) : '';
+  $alertSide = $alertSummary ? $alertAmounts : $alertSub;
 
-      <div style="display:flex; flex-direction:column; width:318px; flex:none; gap:10px; min-height:0;">
-        <div style="display:flex; flex-direction:column; gap:2px;">
-          <div style="display:flex; flex-direction:row; align-items:center;">
-            <span class="label" style="letter-spacing:{{ $overnight ? 1 : 3 }}px; white-space:nowrap;">{{ $dateLabel }}</span>
+  // The low shares the headline only when both fit without wrapping.
+  $dailyTitle = '';
+  $dayNumbers = '';
+  if ($night && $overnightLow !== null) {
+    $lowText = $degrees($overnightLow) . '°';
+    if (mb_strlen($headline) < 22) {
+      $dailyTitle = ($headline === 'Dry tonight' ? 'Overnight low ' : 'Low ') . $lowText;
+    } else {
+      $dayNumbers = 'Low tonight ' . $lowText;
+    }
+  } elseif (!$night && is_numeric($todayHi) && is_numeric($todayLo)) {
+    $dayNumbers = 'Today ' . $degrees($todayHi) . '° / ' . $degrees($todayLo) . '°';
+  }
+  $moreToday = $join($dayNumbers, $sunNext);
+  if ($showChart && $detail && !$dayNumbers && mb_strlen($join($detail, $sunNext)) <= 40) {
+    $moreToday = $join($detail, $sunNext);
+    $detail = null;
+  }
+  $timeHeading = $pointMode ? 'Time' : 'Period';
+  if ($rows && !$tAt($rows[0])->isSameDay($displayAt)) {
+    $timeHeading = $tAt($rows[0])->format('D') . ' · ' . $timeHeading;
+  }
+  $compactForecast = ($showChart || $alertText) && $moreToday && $detail;
+  $rowIconSize = $showChart ? 38 : ($alertText ? 42 : 48);
+
+  // Match the 8 AM sample by local date, not by index. Don't repeat a time already in the table.
+  $am = array_search($tomorrow->format('Y-m-d') . 'T08:00', $hours, true);
+  $showTomorrowAM = !$staleText && $am !== false && $rows && $am > end($rows)
+    && is_numeric($hourlyTemp[$am] ?? null) && is_numeric($hourlyFeels[$am] ?? null);
+  $tomorrowLabel = strtoupper($overnight ? $nextDayLabel : $nextDayLabel . ' · ' . $tomorrow->format('D'));
+  $tomorrowSun = $sr1 ? 'Sunrise ' . $sr1->format('g:i A') : null;
+  $tomorrowExtra = $join($snowHint, $tomorrowUV);
+  if (!is_numeric($tomorrowHigh) && $tomorrowExtra) {
+    $tomorrowNote = $join($tomorrowNote, $tomorrowExtra);
+  }
+  $showStrip = is_numeric($tomorrowHigh) || $tomorrowNote || $showTomorrowAM || $tomorrowSun || $tomorrowExtra;
+@endphp
+<x-trmnl::view size="{{ $size }}">
+  <x-trmnl::layout class="layout--col">
+    <div style="display:flex;width:780px;height:460px;flex:none;flex-direction:column;align-items:stretch;">
+      @if($alertText)
+        @php $fg = $alertWarn ? 'white' : 'black'; $bg = $alertWarn ? 'black' : 'white'; @endphp
+        <div style="display:flex;flex:none;align-items:center;gap:11px;background:{{ $bg }};border:2px solid black;padding:5px 10px;margin-bottom:10px;">
+          <svg width="24" height="22" viewBox="0 0 24 22" style="flex:none;">
+            <path d="M12 1 L23 21 H1 Z" fill="{{ $fg }}"/>
+            <rect x="11" y="8" width="2" height="7" fill="{{ $bg }}"/>
+            <rect x="11" y="17" width="2" height="2" fill="{{ $bg }}"/>
+          </svg>
+          <div style="display:flex;flex:1;min-width:0;justify-content:space-between;align-items:center;gap:14px;">
+            <div style="display:flex;flex-direction:column;min-width:0;gap:1px;">
+              <span class="label" style="display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;max-height:44px;overflow:hidden;overflow-wrap:anywhere;white-space:normal;color:{{ $fg }};font-size:19px;line-height:22px;font-weight:700;">{{ $alertTitle }}</span>
+              @if($alertMeta)
+                <span class="label" style="display:block;line-height:18px;color:{{ $fg }};white-space:normal;font-size:{{ mb_strlen($alertMeta) > 44 ? 13 : 16 }}px;">{{ $alertMeta }}</span>
+              @endif
+            </div>
+            @if($alertSide)
+              <span class="label" style="font-size:{{ mb_strlen($alertSide) > 33 ? 16 : 18 }}px;white-space:nowrap;color:{{ $fg }};">{{ $alertSide }}</span>
+            @endif
+          </div>
+        </div>
+      @endif
+
+      <div style="display:flex;flex-direction:row;flex:1;min-height:0;gap:26px;align-items:stretch;">
+        <div style="display:flex;flex-direction:column;width:318px;flex:none;min-height:0;">
+          <div style="display:flex;align-items:center;justify-content:space-between;flex:none;margin-bottom:3px;">
+            <span class="label" style="letter-spacing:{{ $battLow ? 1 : 2 }}px;white-space:nowrap;">{{ $dateLabel }}</span>
             @if($battLow)
-              <div style="margin-left:auto; width:136px; display:flex; align-items:center; gap:6px;">
-                <svg width="24" height="12" viewBox="0 0 24 12" style="display:block;"><rect x="0.5" y="0.5" width="20" height="11" fill="none" stroke="black"/><rect x="21" y="3.5" width="2.5" height="5" fill="black"/><rect x="2" y="2" width="4" height="8" fill="black"/></svg>
-                <span class="label label--small" style="letter-spacing:2px;">LOW BATTERY</span>
-              </div>
+              <svg width="28" height="16" viewBox="0 0 28 16" style="display:block;flex:none;">
+                <rect x="1" y="1" width="23" height="14" fill="none" stroke="black" stroke-width="2"/>
+                <rect x="26" y="5" width="2" height="6"/><rect x="4" y="4" width="4" height="8"/>
+              </svg>
+            @endif
+            @if(!$staleText && $stamp)
+              <span class="label" style="white-space:nowrap;font-weight:700;">{{ $stamp }}</span>
             @endif
           </div>
           @if($staleText)
-            <div class="label" style="display:block;align-self:flex-start;background:black;color:white;padding:3px 8px; margin-top:4px; white-space:nowrap;">{{ $staleText }}</div>
+            <span class="label" style="align-self:flex-start;background:black;color:white;padding:2px 6px;">{{ $staleText }}</span>
           @endif
-          <div style="display:flex; flex-direction:row; align-items:center; gap:8px;">
+          <div style="flex:none;display:flex;align-items:center;justify-content:flex-start;margin:{{ $tight ? 2 : 8 }}px 0;gap:12px;">
             {!! $weatherIcon($curIcon, 112) !!}
-            <div style="display:flex; flex-direction:column; align-items:flex-start;">
-              <span class="value value--xxlarge" data-fit-value="true" style="white-space:nowrap; line-height:1;">{!! $temperatureHtml(Arr::get($current, 'temperature_2m')) !!}</span>
+            <div style="display:flex;flex-direction:column;align-items:flex-start;">
+              <span class="value value--xxlarge" data-fit-value="true" style="white-space:nowrap;line-height:1;{{ $tight ? 'font-size:72px!important;' : '' }}">{!! $temperatureHtml($currentTemp) !!}</span>
               <span class="label" style="white-space:nowrap;">{{ $curLabel }}</span>
-              <div style="display:flex; align-items:baseline; gap:6px; margin-top:2px;">
+              <div style="display:flex;align-items:baseline;gap:6px;margin-top:2px;">
                 <span class="label" style="white-space:nowrap;">Feels like</span>
-                <span class="value value--small" style="font-size:32px; line-height:1; white-space:nowrap;">{!! $temperatureHtml(Arr::get($current, 'apparent_temperature')) !!}</span>
+                <span class="value value--small" style="font-size:{{ $tight ? 28 : 34 }}px;line-height:1;white-space:nowrap;">{!! $temperatureHtml(Arr::get($current, 'apparent_temperature')) !!}</span>
               </div>
             </div>
           </div>
-        </div>
-
-        <div style="display:flex; flex-direction:column; flex:1; min-height:0;">
-          @foreach($stats as $stat)
-            <div style="flex:1; display:flex; flex-direction:column; justify-content:flex-end; border-bottom:1px solid black; padding-bottom:4px;">
-              <div style="display:flex; flex-direction:row; justify-content:space-between; align-items:baseline;">
+          <div style="display:flex;flex:1;flex-direction:column;justify-content:space-evenly;min-height:0;">
+            @foreach($observed as $stat)
+              <div style="display:flex;align-items:baseline;justify-content:space-between;white-space:nowrap;">
                 <span class="label">{{ $stat[0] }}</span>
-                <span class="value value--small" style="white-space:nowrap;{{ ($stat[2] ?? false) ? 'font-weight:700;-webkit-text-stroke:0.55px;' : '' }}">{!! $stat[1] !!}</span>
-              </div>
-            </div>
-          @endforeach
-        </div>
-
-        <div style="display:flex; flex-direction:row; align-items:center;">
-          @if(!$staleText && $asOf)
-            <span class="label" style="white-space:nowrap;">As of {{ $asOf }}</span>
-          @endif
-          @if($sunNext)
-            <span class="label" style="margin-left:auto; display:block; white-space:nowrap;">{{ $sunNext }}</span>
-          @endif
-        </div>
-      </div>
-
-      <div style="width:2px; background:black; align-self:stretch;"></div>
-
-      <div style="display:flex; flex-direction:column; flex:1; min-width:0; min-height:0;">
-        @foreach(($alertWarn ? ['alert', 'head'] : ['head', 'alert']) as $blk)
-          @if($blk === 'head' && $headline)
-            <div style="display:flex; flex-direction:column; flex:none; margin-bottom:8px; min-width:0; overflow:hidden;">
-              <span class="value value--small" style="display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; line-height:1.15; font-weight:700;{{ mb_strlen($headline) > 31 ? 'font-size:21px;' : (mb_strlen($headline) > 28 ? 'font-size:23px;' : '') }}">{{ $headline }}</span>
-              @if($detail)
-                <span class="label" style="display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; margin-top:5px; font-size:{{ mb_strlen($detail) > 36 ? 16 : 18 }}px; line-height:22px;">{{ $detail }}</span>
-              @endif
-            </div>
-          @elseif($blk === 'alert' && $alertText)
-            @php $afg = $alertWarn ? 'white' : 'black'; $abg = $alertWarn ? 'black' : 'white'; @endphp
-            <div style="display:flex; flex:none; align-items:center; gap:8px; background:{{ $abg }}; {{ $alertWarn ? 'padding:6px 8px;' : 'border:2px solid black; padding:4px 6px;' }} margin-bottom:8px; min-width:0; overflow:hidden;">
-              <svg width="24" height="22" viewBox="0 0 24 22" style="display:block; flex:none;"><path d="M12 1 L23 21 H1 Z" fill="{{ $afg }}"/><rect x="11" y="8" width="2" height="7" fill="{{ $abg }}"/><rect x="11" y="17" width="2" height="2" fill="{{ $abg }}"/></svg>
-              <div style="display:flex; flex:1; flex-direction:column; min-width:0;">
-                @if($alertSummary)
-                  <span class="label" style="color:{{ $afg }}; font-size:{{ mb_strlen($alertSummary) > 32 ? 16 : 18 }}px; line-height:20px; font-weight:700; white-space:normal; overflow-wrap:anywhere; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; max-height:40px; overflow:hidden;">{{ $alertSummary }}</span>
-                  @if($alertAmounts)
-                    <span class="label" style="color:{{ $afg }}; display:block; font-size:17px; line-height:21px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">{{ $alertAmounts }}</span>
-                  @endif
-                  <span class="label" style="color:{{ $afg }}; display:block; font-size:{{ mb_strlen($alertText.' · '.$alertSub) > 50 ? 12 : (mb_strlen($alertText.' · '.$alertSub) > 43 ? 14 : 15) }}px; line-height:19px; white-space:normal;">{{ $join($alertText, $alertSub) }}</span>
-                @else
-                  <span class="label" style="color:{{ $afg }}; white-space:nowrap; display:block; overflow:hidden; text-overflow:ellipsis;">{{ $alertText }}</span>
-                  @if($alertSub)
-                    <span class="label" style="color:{{ $afg }}; white-space:nowrap; display:block;">{{ $alertSub }}</span>
-                  @endif
-                @endif
-              </div>
-            </div>
-          @endif
-        @endforeach
-        @if($showChart)
-          <div style="position:relative; height:125px; flex:none;">
-            <div class="label" style="display:block;white-space:nowrap;line-height:18px;">Air temp · 24h</div>
-            <svg width="408" height="66" viewBox="0 0 408 66" style="position:absolute;top:17px;left:0;display:block;">
-              @if($zeroY !== null)
-                <line x1="{{ $x(0) }}" y1="{{ $zeroY }}" x2="{{ $x(23) }}" y2="{{ $zeroY }}" stroke="black" stroke-dasharray="4 5" stroke-width="2"/>
-              @endif
-              <polyline points="{{ $points }}" fill="none" stroke="black" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
-              @foreach($chartLabels as $marker)
-                <circle cx="{{ $marker[0] }}" cy="{{ $marker[1] }}" r="5" fill="black"/>
-              @endforeach
-            </svg>
-            @if($zeroY !== null)
-              <span class="label" style="position:absolute;top:{{ $zeroY + 7 }}px;left:10px;">0°</span>
-            @endif
-            @foreach($chartLabels as $marker)
-              <div style="display:block;position:absolute;top:82px;left:{{ $marker[0] - 43 }}px;width:86px;text-align:center;white-space:nowrap;">
-                <span class="label" style="display:block;line-height:18px;-webkit-text-stroke:0.35px;">{{ $marker[2] }}</span>
-                <span class="value value--small" style="display:block;font-size:20px;line-height:22px;">{{ $marker[3] }}°</span>
+                <span class="value value--small" style="white-space:nowrap;line-height:{{ $tight ? 24 : 29 }}px;font-size:{{ $tight || mb_strlen($stat[1]) > 20 ? 21 : 25 }}px;{{ ($stat[2] ?? false) ? 'font-weight:700;' : '' }}">{!! $stat[1] !!}</span>
               </div>
             @endforeach
           </div>
-        @endif
-        @if(count($rows))
-          <div style="display:grid; grid-template-columns:{{ $gridCols }}; align-items:end; border-bottom:2px solid black; padding:5px 0 6px; flex:none;">
-            <span class="label" style="display:block; text-align:left; grid-column:1;">{{ $pointMode ? 'Time' : 'Period' }}</span>
-            <span class="label" style="display:block; text-align:center; grid-column:2; -webkit-text-stroke:0.4px;">Temp</span>
-            <span class="label" style="display:block; text-align:center; grid-column:3; -webkit-text-stroke:0.4px;">Feels</span>
-            <span class="label" style="display:block; text-align:center; grid-column:4; white-space:nowrap; -webkit-text-stroke:0.4px;">{{ $pointMode ? 'Sky' : ($peakUV ? 'Peak UV' : 'Peak chance') }}</span>
+        </div>
+
+        <div style="width:2px;background:black;"></div>
+        <div style="display:flex;flex-direction:column;width:408px;flex:none;min-width:0;min-height:0;">
+          <div style="display:flex;flex:none;justify-content:space-between;align-items:baseline;gap:6px;margin-bottom:6px;">
+            <span class="value value--small" style="min-width:0;overflow:hidden;text-overflow:ellipsis;font-size:{{ mb_strlen($headline) > 30 ? 21 : (mb_strlen($headline) > 25 ? 23 : 27) }}px;white-space:nowrap;font-weight:700;line-height:1.1;">{{ $headline }}</span>
+            @if($dailyTitle)
+              <span class="value value--small" style="white-space:nowrap;font-size:20px;">{{ $dailyTitle }}</span>
+            @endif
           </div>
-          @php $prevDay = $displayAt->copy(); @endphp
-          @foreach($rows as $k)
-            @php
-              $rowTime = $tAt($k);
-              $newDay = $k === $morning || !$rowTime->isSameDay($prevDay);
-              $prevDay = $rowTime;
-              $period = $rowTime->format('g A');
-              $rowIcon = $iconFor($codeAt($k), $hourlyDaylight[$k] ?? 1);
-              $peakText = 'N/A';
-              $peak = null;
-              if (!$pointMode && isset($hours[$k + 2])) {
-                $period = $periodLabel($rowTime, $tAt($k + 2));
-                if ($peakUV) {
-                  $peak = $peakBetween($uvAt, $k, $k + 1);
-                  if ($peak !== null) {
-                    $peakText = $roundInt($peak);
-                  }
-                } else {
-                  $peak = $peakBetween($chanceAt, $k + 1, $k + 2);
-                  if ($peak !== null) {
-                    $peakText = $peak < 10 ? '<10%' : $roundInt($peak) . '%';
-                  }
-                  $ix = $severity($codeAt($k + 2)) > $severity($codeAt($k + 1)) ? $k + 2 : $k + 1;
-                  $rowCode = $codeAt($ix);
-                  if ($peak !== null && $peak < 30 && $severity($rowCode) > 0 && !$isWet($ix)) {
-                    $rowCode = 3;
-                  }
-                  $rowIcon = $iconFor($rowCode, $hourlyDaylight[$ix] ?? 1);
-                }
-              }
-              $long = mb_strlen($period) > 8;
-              $peakStyle = '';
-              if ($peakText === '<10%' || $peakText === 'N/A') {
-                $peakStyle = 'font-size:18px;font-weight:400;';
-              } elseif (!$peakUV && $peak >= 80) {
-                $peakStyle = 'font-weight:700;-webkit-text-stroke:0.65px;';
-              } elseif (!$peakUV && $peak >= 50) {
-                $peakStyle = '-webkit-text-stroke:0.45px;';
-              }
-            @endphp
-            <div style="position:relative; display:grid; grid-template-columns:{{ $gridCols }}; flex:1; min-height:0; align-items:center; border-bottom:1px solid black;{{ $newDay ? 'border-top:1px solid black;' : '' }}">
-              @if($newDay)
-                <span class="label" style="position:absolute; top:-8px; left:0; background:white; padding-right:6px; letter-spacing:1px; line-height:1;">{{ $k === $morning ? strtoupper($nextName) : strtoupper($rowTime->format('D')) }}</span>
+          @if($detail)
+            <span class="label" style="display:block;flex:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:{{ mb_strlen($detail) > 38 ? 16 : 18 }}px;margin-bottom:{{ $compactForecast ? 1 : 6 }}px;">{{ $detail }}</span>
+          @endif
+          @if($moreToday)
+            <span class="label" style="display:block;flex:none;font-size:{{ mb_strlen($moreToday) > 40 ? 14 : 16 }}px;white-space:nowrap;line-height:20px;margin-bottom:4px;">{{ $moreToday }}</span>
+          @endif
+          @if($showChart)
+            <div style="position:relative; height:110px; flex:none;">
+              <div class="label" style="display:block;white-space:nowrap;line-height:18px;">Air temp · 24h</div>
+              <svg width="408" height="54" viewBox="0 0 408 54" style="position:absolute;top:16px;left:0;display:block;">
+                @if($zeroY !== null)
+                  <line x1="{{ $x(0) }}" y1="{{ $zeroY }}" x2="{{ $x(23) }}" y2="{{ $zeroY }}" stroke="black" stroke-dasharray="4 5" stroke-width="2"/>
+                @endif
+                <polyline points="{{ $points }}" fill="none" stroke="black" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+                @foreach($chartLabels as $marker)
+                  <circle cx="{{ $marker[0] }}" cy="{{ $marker[1] }}" r="5" fill="black"/>
+                @endforeach
+              </svg>
+              @if($zeroY !== null)
+                <span class="label" style="position:absolute;top:{{ $zeroY + 6 }}px;left:10px;">0°</span>
               @endif
-              <span class="value value--small" style="grid-column:1; text-align:left; white-space:nowrap; font-size:{{ $long ? 20 : 24 }}px; line-height:1.05;">{{ $period }}</span>
-              <span class="value value--small" style="grid-column:2; text-align:center; white-space:nowrap;">{!! $temperatureHtml($hourlyTemp[$k] ?? null) !!}</span>
-              <span class="value value--small" style="grid-column:3; text-align:center; white-space:nowrap;">{!! $temperatureHtml($hourlyFeels[$k] ?? null) !!}</span>
-              <div style="grid-column:4;display:grid; grid-template-columns:{{ $pointMode ? '100px' : '52px 78px' }}; align-items:center;">
-                <div style="display:flex; justify-content:center;">{!! $weatherIcon($rowIcon, $showChart ? 44 : ($pointMode ? 54 : 48)) !!}</div>
-                @if(!$pointMode)
-                  <span class="value value--small" style="display:block;text-align:center;white-space:nowrap;{{ $peakStyle }}">{{ $peakText }}</span>
+              @foreach($chartLabels as $marker)
+                <div style="display:block;position:absolute;top:69px;left:{{ $marker[0] - 43 }}px;width:86px;text-align:center;white-space:nowrap;">
+                  <span class="label" style="display:block;line-height:18px;-webkit-text-stroke:0.35px;">{{ $marker[2] }}</span>
+                  <span class="value value--small" style="display:block;font-size:20px;line-height:22px;">{{ $marker[3] }}°</span>
+                </div>
+              @endforeach
+            </div>
+          @endif
+          @if(count($rows))
+            <div style="display:grid; grid-template-columns:{{ $gridCols }}; align-items:end; border-bottom:2px solid black; padding:3px 0 4px; flex:none;">
+              <span class="label" style="display:block; text-align:left; grid-column:1;">{{ $timeHeading }}</span>
+              <span class="label" style="display:block; text-align:center; grid-column:2; -webkit-text-stroke:0.4px;">Temp</span>
+              <span class="label" style="display:block; text-align:center; grid-column:3; -webkit-text-stroke:0.4px;">Feels</span>
+              <span class="label" style="display:block; text-align:center; grid-column:4; white-space:nowrap; -webkit-text-stroke:0.4px;">{{ $pointMode ? 'Sky' : ($peakUV ? 'Peak UV' : 'Precip chance') }}</span>
+            </div>
+            @php $prevDay = $tAt($rows[0]); @endphp
+            @foreach($rows as $k)
+              @php
+                $rowTime = $tAt($k);
+                $newDay = !$rowTime->isSameDay($prevDay);
+                $prevDay = $rowTime;
+                $period = $rowTime->format('g A');
+                $rowIcon = $iconFor($codeAt($k), $hourlyDaylight[$k] ?? 1);
+                $peakText = 'N/A';
+                $peak = null;
+                if (!$pointMode && isset($hours[$k + 2])) {
+                  $period = $periodLabel($rowTime, $tAt($k + 2));
+                  if ($peakUV) {
+                    $peak = $peakBetween($uvAt, $k, $k + 1);
+                    if ($peak !== null) {
+                      $peakText = $roundInt($peak);
+                    }
+                  } else {
+                    $peak = $peakBetween($chanceAt, $k + 1, $k + 2);
+                    if ($peak !== null) {
+                      $peakText = $peak < 10 ? '<10%' : $roundInt($peak) . '%';
+                    }
+                    $ix = $severity($codeAt($k + 2)) > $severity($codeAt($k + 1)) ? $k + 2 : $k + 1;
+                    $rowCode = $codeAt($ix);
+                    if ($peak !== null && $peak < 30 && $severity($rowCode) > 0 && !$isWet($ix)) {
+                      $rowCode = 3;
+                    }
+                    $rowIcon = $iconFor($rowCode, $hourlyDaylight[$ix] ?? 1);
+                  }
+                }
+                $long = mb_strlen($period) > 8;
+                $peakStyle = '';
+                if ($peakText === '<10%' || $peakText === 'N/A') {
+                  $peakStyle = 'font-size:18px;font-weight:400;';
+                } elseif (!$peakUV && $peak >= 80) {
+                  $peakStyle = 'font-weight:700;-webkit-text-stroke:0.65px;';
+                } elseif (!$peakUV && $peak >= 50) {
+                  $peakStyle = '-webkit-text-stroke:0.45px;';
+                }
+              @endphp
+              <div style="position:relative; display:grid; grid-template-columns:{{ $gridCols }}; flex:1; min-height:0; align-items:center; {{ $loop->last ? '' : 'border-bottom:1px solid black;' }}{{ $newDay ? 'border-top:1px solid black;' : '' }}">
+                @if($newDay)
+                  <span class="label" style="position:absolute; top:-8px; left:0; background:white; padding-right:6px; letter-spacing:1px; line-height:1;">{{ strtoupper($rowTime->format('D')) }}</span>
+                @endif
+                <span class="value value--small" style="grid-column:1; text-align:left; white-space:nowrap; font-size:{{ $long ? 20 : 24 }}px; line-height:1.05;">{{ $period }}</span>
+                <span class="value value--small" style="grid-column:2; text-align:center; white-space:nowrap;">{!! $temperatureHtml($hourlyTemp[$k] ?? null) !!}</span>
+                <span class="value value--small" style="grid-column:3; text-align:center; white-space:nowrap;">{!! $temperatureHtml($hourlyFeels[$k] ?? null) !!}</span>
+                <div style="grid-column:4;display:grid; grid-template-columns:{{ $pointMode ? '100px' : '52px 78px' }}; align-items:center;">
+                  <div style="display:flex; justify-content:center;">{!! $weatherIcon($rowIcon, $rowIconSize) !!}</div>
+                  @if(!$pointMode)
+                    <span class="value value--small" style="display:block;text-align:center;white-space:nowrap;{{ $peakStyle }}">{{ $peakText }}</span>
+                  @endif
+                </div>
+              </div>
+            @endforeach
+          @endif
+        </div>
+      </div>
+
+      @if($showStrip)
+        <div style="display:flex;align-items:center;justify-content:space-between;flex:none;gap:10px;border-top:3px solid black;padding-top:6px;margin-top:6px;min-height:59px;">
+          <div style="display:flex;flex:none;flex-direction:column;gap:5px;">
+            <span class="label" style="letter-spacing:2px;line-height:18px;white-space:nowrap;">{{ $tomorrowLabel }}</span>
+            @if($tomorrowSun)
+              <span class="label" style="line-height:20px;white-space:nowrap;">{{ $tomorrowSun }}</span>
+            @endif
+          </div>
+          @if(is_numeric($tomorrowHigh))
+            <div style="display:flex;align-items:center;gap:8px;flex:none;">
+              {!! $weatherIcon($iconFor($tomorrowCode, 1), 50) !!}
+              <div style="display:flex;flex-direction:column;">
+                <span class="value value--small" style="font-size:25px;white-space:nowrap;">High {!! $temperatureHtml($tomorrowHigh) !!}</span>
+                @if($tomorrowExtra)
+                  <span class="label" style="white-space:nowrap;line-height:18px;">{{ $tomorrowExtra }}</span>
                 @endif
               </div>
             </div>
-          @endforeach
-        @endif
-      </div>
-
+          @endif
+          @if($tomorrowNote)
+            <div style="display:flex;flex-direction:column;gap:2px;min-width:0;">
+              <span class="value value--small" style="font-size:{{ mb_strlen($tomorrowNote) > 36 ? 15 : (mb_strlen($tomorrowNote) > 29 ? 17 : 21) }}px;line-height:26px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">{{ $tomorrowNote }}</span>
+              @if($showTomorrowAM)
+                <span class="label" style="white-space:nowrap;">8 AM &nbsp; {!! $temperatureHtml($hourlyTemp[$am]) !!} &nbsp; · &nbsp; Feels like {!! $temperatureHtml($hourlyFeels[$am]) !!}</span>
+              @endif
+            </div>
+          @elseif($showTomorrowAM)
+            <div style="display:flex;align-items:baseline;gap:10px;white-space:nowrap;">
+              <span class="label">8 AM</span>
+              <span class="value value--small" style="font-size:24px;">{!! $temperatureHtml($hourlyTemp[$am]) !!}</span>
+              <span class="label" style="margin-left:18px;">Feels like</span>
+              <span class="value value--small" style="font-size:24px;font-weight:700;">{!! $temperatureHtml($hourlyFeels[$am]) !!}</span>
+            </div>
+          @endif
+        </div>
+      @endif
     </div>
   </x-trmnl::layout>
 </x-trmnl::view>
