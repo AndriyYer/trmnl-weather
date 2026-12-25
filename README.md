@@ -10,7 +10,7 @@ A full-screen weather recipe for self-hosted [LaraPaper](https://github.com/uset
 
 - **Left side** - The temperature now, what it feels like and the next sunrise or sunset.
 - **Headline** - The next thing worth knowing: **Rain 2–5 PM**, **Down to −10° by midnight** or **Sunny, high 22°**. In the evening or during an alert, it can be about tomorrow.
-- **Details** - Whatever helps with the headline, like how much rain to expect or the high. Strong gusts, high-risk air quality, very high UV and humid air only show up when they matter.
+- **Details** - Whatever helps with the headline, like how much rain to expect or the high. Strong gusts, high-risk air quality, UV and humid air only show up when they matter.
 - **Bottom row** - Tomorrow's temperature at 8 AM, what to expect and the high. From midnight to 5 AM, it's the day ahead.
 - **Alerts** - Across the top. Warnings have a black background and everything else gets an outline. The headline usually follows the most serious one and uses its numbers, like the amount of snow or the wind chill.
 
@@ -45,7 +45,8 @@ This won't work in the hosted TRMNL Liquid editor. Blade runs PHP on your server
 
 - The display uses English, metric units and local time (12-hour clock).
 - **Possible** means a 60% chance or less.
-- Gusts show up from 60 km/h, UV from 8 and air quality from 7.
+- Gusts show up from 60 km/h and air quality from 7.
+- UV shows up from 3, when [sunscreen is recommended](https://www.canada.ca/en/health-canada/services/sun-safety/sunscreens.html). Below 8, something more urgent can take its place.
 - Rain that falls while it's below freezing is shown as freezing rain, even if the forecast only says rain.
 - The 20-minute setting is for data refreshes, not device wake-ups.
 - Alerts can be a little behind, so don't rely on the display in an emergency. It'll say so if the alerts couldn't be checked.

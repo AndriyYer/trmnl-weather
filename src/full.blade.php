@@ -599,7 +599,12 @@
     $uv = $dayValue('uv_index_max', $shownAt);
   }
   $uv = is_numeric($uv) ? (int) round($uv) : 0;
-  $uvText = 'UV ' . $uv . ($uv >= 11 ? ' (extreme)' : ' (very high)');
+  // Sun protection is recommended from 3. The official words for 3 to 7, "moderate" and "high", don't say so.
+  $uvText = 'UV ' . $uv . match (true) {
+    $uv >= 11 => ' (extreme)',
+    $uv >= 8 => ' (very high)',
+    default => ' (wear sunscreen)',
+  };
 
   $ahead = $next === null ? [] : range($next, min($count - 1, $next + 13));
   $gustNow = round($now['gust'] ?? 0);
@@ -1683,11 +1688,17 @@
     $details = array_filter($details, fn($line) => !str_starts_with((string) $line, 'Feels like'));
     [$details[], $nextText] = [$nextText . ', feels like ' . $degrees($feels[$hotHour]), null];
   }
+  $lowerUv = null;
   if ($uv >= 8) {
     // "High 27°, UV 8 (very high)" saves a line.
     $merge = $nextText && preg_match('/^High[^,]*$/', $nextText);
     $uvLine = [($merge ? $nextText . ', ' : '') . $uvText, 'UV ' . $uv];
     $nextText = $merge ? null : $nextText;
+  } elseif ($uv >= 3 && !$overnight && !$wetWarning) {
+    // From 3 to 7, it goes beside the high or on a line that's still free. Sunscreen isn't what matters in a storm.
+    $beside = $nextText . ', ' . $uvText;
+    $beside = $fits($beside, 31) ? $beside : $nextText . ', UV ' . $uv;
+    [$nextText, $lowerUv] = $nextText && preg_match('/^High[^,]*$/', $nextText) ? [$beside, $beside] : [$nextText, $uvText];
   }
   // Under "Smoky today", how bad it is comes first. During a tornado warning, nothing else matters.
   $notes = $leads === 'air' ? [$airLine, $feltLine, $gustLine, $uvLine] : [$gustLine, $airLine, $feltLine, $uvLine];
@@ -1723,8 +1734,12 @@
     $wear = ($hourNow < 12 && $climb >= 2) || $hotter ? collect([...$more, $nextText])->first(fn($line) => preg_match('/\bhigh (?:today )?−?\d/iu', (string) $line)) : null;
     $extras[] = $dropText && $nextText === $dropText ? $dropText : $wear;
   }
+  $extras = array_unique(array_filter($extras));
+  if ($lowerUv && !in_array($lowerUv, $extras, true) && $must + count($extras) < $most) {
+    $extras[] = $lowerUv;
+  }
   $lines = array_filter(
-    [$before, ...$keys, ...$details, ...$noteLines, $nextText, ...$asides],
+    [$before, ...$keys, ...$details, ...$noteLines, $nextText, $lowerUv, ...$asides],
     fn($line) => $line && in_array($line, [...$keys, ...$noteLines, ...$extras], true),
   );
   $lines = array_values(array_unique($lines));
@@ -1895,6 +1910,8 @@
         $feltHigh >= 32 && $feltText && $fitsRow($line . $feltText) => $feltText,
         $uvNext >= 7.5 && $fitsRow($line . ', UV 10') => ', UV ' . round($uvNext),
         $feltHigh >= 30 && $feltText && $fitsRow($line . $feltText) => $feltText,
+        // Not worth smaller text.
+        $uvNext >= 2.5 && $fits($line . ', UV 10', 32) => ', UV ' . round($uvNext),
         default => '',
       };
       $rowLines[] = $line;
